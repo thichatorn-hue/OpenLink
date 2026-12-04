@@ -93,6 +93,7 @@ class CarPlayAdapter internal constructor(
             externalBluetooth = plan.transport == Transport.WIRELESS && runCatching(externalBluetooth).getOrDefault(false))
         this.tracker = tracker
         this.plan = plan
+        currentPath = plan.path
         this.listener = listener
         hooks.addHostStateListener(hostStateListener)
         hooks.addStatusListener(statusListener)
@@ -123,6 +124,7 @@ class CarPlayAdapter internal constructor(
 
     override fun stop(onStopped: () -> Unit) {
         listener = null
+        currentPath = null
         Log.i(TAG, "stop requested hasSession=${hooks.hasSession()}")
         val finished = java.util.concurrent.atomic.AtomicBoolean(false)
         fun finish(why: String) {
@@ -208,6 +210,7 @@ class CarPlayAdapter internal constructor(
         }
         if (tracker?.finished == true) {
             listener = null
+            currentPath = null
             detach()
         }
     }
@@ -229,6 +232,9 @@ class CarPlayAdapter internal constructor(
         private const val TAG = "CarLink-CarPlay"
         private const val STOP_TIMEOUT_MILLIS = 20_000L
         private const val INITIAL_CAR_NAME = "OpenLink"
+        private const val WIFI_DIRECT_RESUME_EXTRA_MS = 2_500L
+
+        @Volatile private var currentPath: WirelessPath? = null
 
         internal fun resolveAccessoryName(context: Context): String {
             return CarLinkCore.resolveConfiguredName(context, INITIAL_CAR_NAME)
@@ -259,9 +265,13 @@ class CarPlayAdapter internal constructor(
             com.shilapi.xcertplay.orchestration.CarPlayController.onPhonePlaying = { playing ->
                 if (playing == null) resume.onSessionEnded() else resume.onPhonePlaying(playing)
             }
+            val resumeHandler = Handler(Looper.getMainLooper())
             HostStates.add { state ->
                 if (state == HostState.FirstFrame) {
-                    resume.scheduleAfterFirstPicture(CarPlaySettingsPolicy.resumeMusic, CarPlayHostIntegration::pressPlay, TAG)
+                    val extraDelay = if (currentPath == WirelessPath.WIFI_DIRECT) WIFI_DIRECT_RESUME_EXTRA_MS else 0L
+                    resumeHandler.postDelayed({
+                        resume.scheduleAfterFirstPicture(CarPlaySettingsPolicy.resumeMusic, CarPlayHostIntegration::pressPlay, TAG)
+                    }, extraDelay)
                 }
             }
             WirelessStartupTimeline.beforeBluetoothDial = BluetoothWarmup::awaitPage
